@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Undian Tertutup — The Sealed Draw</title>
+<style>
+  body{font-family:system-ui,Arial,sans-serif;background:#0b1020;color:#eef;margin:0;padding:24px;text-align:center}
+  h1{margin-bottom:4px}.sub{color:#9fb3ff;margin-top:0}
+  .card{max-width:560px;margin:18px auto;background:#151b33;border:1px solid #2a3560;border-radius:16px;padding:20px}
+  button{background:#ffd200;color:#111;border:0;border-radius:12px;padding:12px 20px;font-weight:700;cursor:pointer;margin:6px}
+  button:disabled{opacity:.45;cursor:default}
+  .nums button{width:52px;height:52px;font-size:20px;border-radius:50%;background:#232c52;color:#eef}
+  .nums button.sel{background:#ffd200;color:#111}
+  #log{white-space:pre-wrap;text-align:left;font-size:14px;color:#cfe0ff;min-height:60px}
+  a{color:#9fb3ff}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.16.0/dist/ethers.umd.min.js"></script>
+<script src="https://cdn.zama.org/relayer-sdk-js/0.4.1/relayer-sdk-js.umd.cjs"></script>
+</head>
+<body>
+<h1>🎲 Undian Tertutup</h1>
+<p class="sub">The Sealed Draw — a draw anyone can verify and nobody can spy on.<br>
+Your pick <b>and</b> the winning number stay encrypted the whole time (Zama fhEVM, Sepolia).</p>
+
+<div class="card">
+  <button id="connect">Connect wallet (Sepolia)</button>
+  <div id="who"></div>
+  <p>Round <b id="round">–</b> · players <b id="players">–</b></p>
+  <p>Pick a number 1–10. It is encrypted in your browser before it leaves your device:</p>
+  <div class="nums" id="nums"></div>
+  <button id="join" disabled>🔒 Join round with encrypted pick</button><br>
+  <button id="close" disabled>Close round &amp; draw (encrypted)</button>
+  <button id="open" disabled>🔓 Open my result</button>
+  <h2 id="result"></h2>
+  <div id="log"></div>
+  <p style="font-size:13px">Contract: <a id="clink" href="#" target="_blank" rel="noopener"></a><br>
+  No token, no betting — just the draw, done honestly.</p>
+</div>
+
+<script>
+// Filled in after Sepolia deployment.
+const CONTRACT = "0x0000000000000000000000000000000000000000";
+const ABI = [
+  "function currentRound() view returns (uint256)",
+  "function playerCount(uint256) view returns (uint256)",
+  "function hasPlayed(uint256,address) view returns (bool)",
+  "function joinRound(bytes32,bytes)",
+  "function closeRound()",
+  "function myResult(uint256,address) view returns (bytes32)"
+];
+const $ = id => document.getElementById(id);
+const log = m => { $("log").textContent += m + "\n"; };
+let provider, signer, me, game, fhe, pick = null, myRound = null;
+
+for (let n = 1; n <= 10; n++) {
+  const b = document.createElement("button"); b.textContent = n;
+  b.onclick = () => { pick = n;
+    document.querySelectorAll(".nums button").forEach(x => x.classList.remove("sel"));
+    b.classList.add("sel"); if (me) $("join").disabled = false; };
+  $("nums").appendChild(b);
+}
+$("clink").textContent = CONTRACT;
+$("clink").href = "https://sepolia.etherscan.io/address/" + CONTRACT;
+
+async function refresh() {
+  const r = await game.currentRound();
+  $("round").textContent = r.toString();
+  $("players").textContent = (await game.playerCount(r)).toString();
+  return r;
+}
+
+$("connect").onclick = async () => {
+  try {
+    if (!window.ethereum) { log("No wallet found — install MetaMask."); return; }
+    provider = new ethers.BrowserProvider(window.ethereum);
+    await provider.send("eth_requestAccounts", []);
+    const net = await provider.getNetwork();
+    if (net.chainId !== 11155111n) {
+      await window.ethereum.request({ method: "wallet_switchEthereumChain",
+        params: [{ chainId: "0xaa36a7" }] });
+      provider = new ethers.BrowserProvider(window.ethereum);
+    }
+    signer = await provider.getSigner(); me = await signer.getAddress();
+    $("who").textContent = "Connected: " + me;
+    game = new ethers.Contract(CONTRACT, ABI, signer);
+    log("Initialising Zama relayer SDK…");
+    await window.relayerSDK.initSDK();
+    fhe = await window.relayerSDK.createInstance({
+      ...window.relayerSDK.SepoliaConfig, network: window.ethereum });
+    log("Ready. Pick a number!");
+    $("close").disabled = false; $("open").disabled = false;
+    if (pick) $("join").disabled = false;
+    await refresh();
+  } catch (e) { log("Error: " + (e.message || e)); }
+};
+
+$("join").onclick = async () => {
+  try {
+    $("join").disabled = true;
+    myRound = await game.currentRound();
+    log("Encrypting pick " + pick + " in your browser…");
+    const enc = await fhe.createEncryptedInput(CONTRACT, me).add8(pick).encrypt();
+    log("Sending ciphertext on-chain (nobody can read it)…");
+    const tx = await game.joinRound(enc.handles[0], enc.inputProof);
+    await tx.wait();
+    log("Joined round " + myRound + " with a sealed pick. 🎲");
+    await refresh();
+  } catch (e) { log("Error: " + (e.message || e)); $("join").disabled = false; }
+};
+
+$("close").onclick = async () => {
+  try {
+    const r = await game.currentRound();
+    log("Closing round " + r + " — the contract draws the winning number, encrypted…");
+    const tx = await game.closeRound(); await tx.wait();
+    if (myRound === null) myRound = r;
+    log("Round " + r + " closed. Results are encrypted; only each player can open their own.");
+    await refresh();
+  } catch (e) { log("Error: " + (e.message || e)); }
+};
+
+$("open").onclick = async () => {
+  try {
+    const r = myRound ?? (await game.currentRound()) - 1n;
+    const handle = await game.myResult(r, me);
+    if (handle === ethers.ZeroHash) { log("No result yet for round " + r + " — join and close a round first."); return; }
+    log("Signing EIP-712 decryption request for your result only…");
+    const kp = fhe.generateKeypair();
+    const start = Math.floor(Date.now() / 1000), days = 1;
+    const eip712 = fhe.createEIP712(kp.publicKey, [CONTRACT], start, days);
+    const sig = await signer.signTypedData(eip712.domain,
+      { UserDecryptRequestVerification: eip712.types.UserDecryptRequestVerification },
+      eip712.message);
+    const out = await fhe.userDecrypt(
+      [{ handle, contractAddress: CONTRACT }],
+      kp.privateKey, kp.publicKey, sig.replace("0x", ""),
+      [CONTRACT], me, start, days);
+    const won = out[handle];
+    $("result").textContent = won ? "🎉 You won the sealed draw!" : "Not this time — the draw stays sealed.";
+    log("Your result for round " + r + ": " + (won ? "WIN" : "lose") +
+        ". Your pick and the winning number were never revealed.");
+  } catch (e) { log("Error: " + (e.message || e)); }
+};
+</script>
+</body>
+</html>
