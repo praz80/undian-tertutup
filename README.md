@@ -37,8 +37,9 @@ a 1–10 draw. No token, no betting, no server to trust.
 3. **Close round & draw** (anyone may close a round with ≥1 player).
 4. **Open my result** — sign the EIP-712 request; only you see your result.
 
-- Live demo: _see repository Pages link_
-- Contract (Sepolia): _filled in after deployment_
+- Live demo: https://praz80.github.io/undian-tertutup/
+- Contract (Sepolia): [0xAdE1d6d35bC3416B328F7b689662BD1F0469Eb42](https://sepolia.etherscan.io/address/0xAdE1d6d35bC3416B328F7b689662BD1F0469Eb42)
+- Deploy tx: [0xe68aefef86b70ea54d4a459b655d9a81330d5051354b29dac8a8a1be614c5ca1](https://sepolia.etherscan.io/tx/0xe68aefef86b70ea54d4a459b655d9a81330d5051354b29dac8a8a1be614c5ca1)
 
 ## Develop
 
